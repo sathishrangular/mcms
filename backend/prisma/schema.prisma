@@ -1,0 +1,251 @@
+// Prisma Schema for MCMS - Microfinance Collection Management System
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== ENUMS ====================
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum TokenType {
+  ACCESS
+  REFRESH
+  RESET_PASSWORD
+  VERIFY_EMAIL
+}
+
+// ==================== ORGANIZATION ====================
+
+model Organization {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  email       String?
+  phone       String?
+  address     String?
+  city        String?
+  state       String?
+  pincode     String?
+  logo        String?
+  gstNo       String?
+  panNo       String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  branches    Branch[]
+  users       User[]
+
+  @@map("organizations")
+}
+
+model Branch {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  name           String
+  email          String?
+  phone          String?
+  address        String?
+  city           String?
+  state          String?
+  pincode        String?
+  isActive       Boolean  @default(true)
+  isHeadOffice   Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  users          User[]
+
+  @@map("branches")
+}
+
+// ==================== USER & AUTH ====================
+
+model Role {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  level       Int      @default(0) // Higher level = more privileges
+  isSystem    Boolean  @default(false) // System roles cannot be deleted
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  permissions RolePermission[]
+  users       User[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  module      String   // Module name (auth, users, customers, loans, etc.)
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String   @id @default(uuid())
+  canCreate    Boolean  @default(false)
+  canRead      Boolean  @default(false)
+  canUpdate    Boolean  @default(false)
+  canDelete    Boolean  @default(false)
+  canExport    Boolean  @default(false)
+  canApprove   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  roleId       String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permissionId String
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id              String     @id @default(uuid())
+  employeeCode    String?    @unique
+  email           String     @unique
+  phone           String?    @unique
+  password        String
+  firstName       String
+  lastName        String?
+  displayName     String?
+  avatar          String?
+  gender          Gender?
+  dateOfBirth     DateTime?
+  address         String?
+  city            String?
+  state           String?
+  pincode         String?
+
+  // Authentication
+  isEmailVerified Boolean    @default(false)
+  isPhoneVerified Boolean    @default(false)
+  status          UserStatus @default(PENDING)
+  lastLoginAt     DateTime?
+  lastLoginIp     String?
+  passwordChangedAt DateTime?
+  failedLoginAttempts Int    @default(0)
+  lockedUntil     DateTime?
+
+  // Settings
+  preferences     Json?
+
+  // Timestamps
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  deletedAt       DateTime?
+
+  // Relations
+  organizationId  String?
+  organization    Organization? @relation(fields: [organizationId], references: [id])
+  branchId        String?
+  branch          Branch?       @relation(fields: [branchId], references: [id])
+  roleId          String
+  role            Role          @relation(fields: [roleId], references: [id])
+
+  // Auth relations
+  tokens          Token[]
+  sessions        Session[]
+  auditLogs       AuditLog[]    @relation("AuditUser")
+
+  // Self-referential for reporting hierarchy
+  reportingToId   String?
+  reportingTo     User?         @relation("UserReporting", fields: [reportingToId], references: [id])
+  subordinates    User[]        @relation("UserReporting")
+
+  @@map("users")
+}
+
+model Token {
+  id          String    @id @default(uuid())
+  token       String    @unique
+  type        TokenType
+  expiresAt   DateTime
+  isRevoked   Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+
+  // Relations
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("tokens")
+}
+
+model Session {
+  id          String   @id @default(uuid())
+  token       String   @unique
+  ipAddress   String?
+  userAgent   String?
+  deviceInfo  Json?
+  isActive    Boolean  @default(true)
+  lastActivityAt DateTime @default(now())
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  // Relations
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// ==================== AUDIT ====================
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  action      String   // CREATE, UPDATE, DELETE, LOGIN, LOGOUT, etc.
+  module      String   // users, customers, loans, etc.
+  entityId    String?  // ID of the affected entity
+  entityType  String?  // Type of entity
+  oldData     Json?    // Previous state
+  newData     Json?    // New state
+  ipAddress   String?
+  userAgent   String?
+  metadata    Json?    // Additional context
+  createdAt   DateTime @default(now())
+
+  // Relations
+  userId      String?
+  user        User?    @relation("AuditUser", fields: [userId], references: [id])
+
+  @@index([module, entityId])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
